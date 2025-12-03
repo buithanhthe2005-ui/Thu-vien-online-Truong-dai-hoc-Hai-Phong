@@ -101,11 +101,12 @@ include 'header.php';
         <?php 
         // Mảng ảnh sách thật từ Unsplash
         $book_images = [
-            'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=400',
-            'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?w=400',
-            'https://images.unsplash.com/photo-1512820790803-83ca734da794?w=400',
-            'https://images.unsplash.com/photo-1589998059171-988d887df646?w=400',
-            'https://images.unsplash.com/photo-1524578271613-d550eacf6090?w=400',
+            'https://sf-static.upanhlaylink.com/img/image_20251128d995f6e24c2499e77b7ae51c59d91cd7.jpg" alt="Screenshot 2025-11-28 214057.png',
+             'https://sf-static.upanhlaylink.com/img/image_2025112837f0206abecb6e80f468d4201275766f.jpg" alt="923a128a105332523dd17e2ebdf01f18 (1).jpg',
+            'https://sf-static.upanhlaylink.com/img/image_20251128936125ac43def41b945af53061ebfa97.jpg" alt="Tôi_thấy_hoa_vàng_trên_cỏ_xanh.jpg',
+             'https://sf-static.upanhlaylink.com/img/image_202511289fa8e78c4f05a3d900193c389dd534ca.jpg" alt="Screenshot 2025-11-28 164722.png',
+                    'https://sf-static.upanhlaylink.com/img/image_202511282ad42e2c4272877ddb083939b04b9331.jpg" alt="lich-su-viet-nam-truyen-thong-va-hien-dai.jpg',
+                    'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
             'https://images.unsplash.com/photo-1495446815901-a7297e633e8d?w=400',
             'https://images.unsplash.com/photo-1519682337058-a94d519337bc?w=400',
             'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=400',
@@ -202,6 +203,7 @@ include 'header.php';
     border: none;
     border-radius: 15px;
     overflow: hidden;
+    height: 100%;
 }
 
 .book-card:hover {
@@ -216,6 +218,11 @@ include 'header.php';
     justify-content: center;
     font-size: 80px;
     color: white;
+}
+.book-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
 .category-badge {

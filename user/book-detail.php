@@ -1,55 +1,52 @@
 <?php
+session_start();
 require_once '../config/database.php';
 
+// Lấy ID sách
 if (!isset($_GET['id'])) {
     header("Location: books.php");
     exit();
 }
 
-$id = (int)$_GET['id'];
+$book_id = (int)$_GET['id'];
+
+// Xử lý mượn sách
 $success = '';
 $error = '';
 
-// Xử lý mượn sách
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['borrow'])) {
-    if (!isset($_SESSION['reader_id'])) {
-        header("Location: login.php?redirect=book-detail.php?id=$id");
-        exit();
-    }
-    
+if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_SESSION['reader_id'])) {
     $reader_id = $_SESSION['reader_id'];
-    $book_id = (int)$_POST['book_id'];
-    $quantity = (int)$_POST['quantity'];
-    $borrow_date = date('Y-m-d');
-    $due_date = date('Y-m-d', strtotime('+14 days')); // Mặc định 14 ngày
+    $quantity = isset($_POST['quantity']) ? (int)$_POST['quantity'] : 1;
     
-    // Kiểm tra sách còn đủ không
-    $check = $conn->query("SELECT available FROM books WHERE id = $book_id");
-    $book_check = $check->fetch_assoc();
+    // Kiểm tra số lượng sách còn
+    $check_sql = "SELECT available FROM books WHERE id = $book_id";
+    $check = $conn->query($check_sql)->fetch_assoc();
     
-    if ($book_check['available'] < $quantity) {
-        $error = "Chỉ còn {$book_check['available']} cuốn sách!";
-    } else {
-        // Thêm phiếu mượn cho từng cuốn
-        $success_count = 0;
-        for ($i = 0; $i < $quantity; $i++) {
-            $sql = "INSERT INTO borrows (reader_id, book_id, borrow_date, due_date, status) 
-                    VALUES (?, ?, ?, ?, 'borrowed')";
-            $stmt = $conn->prepare($sql);
-            $stmt->bind_param("iiss", $reader_id, $book_id, $borrow_date, $due_date);
-            
-            if ($stmt->execute()) {
-                $success_count++;
-            }
-        }
+    if ($check && $check['available'] >= $quantity) {
+        // Tạo phiếu mượn với trạng thái 'pending' (Chờ lấy sách)
+        $borrow_date = date('Y-m-d');
+        $pickup_deadline = date('Y-m-d', strtotime('+3 days')); // Hạn lấy sách: 3 ngày
+        $due_date = date('Y-m-d', strtotime('+14 days')); // Hạn trả: 14 ngày (từ ngày mượn)
         
-        if ($success_count > 0) {
-            // Giảm số lượng sách còn lại
-            $conn->query("UPDATE books SET available = available - $success_count WHERE id = $book_id");
-            $success = "Đã mượn thành công $success_count cuốn sách! Vui lòng đến thư viện để nhận sách.";
+        $insert_sql = "INSERT INTO borrows 
+                      (reader_id, book_id, borrow_date, pickup_deadline, due_date, status) 
+                      VALUES 
+                      ($reader_id, $book_id, '$borrow_date', '$pickup_deadline', '$due_date', 'pending')";
+        
+        if ($conn->query($insert_sql)) {
+            // Giảm số lượng sách available
+            $update_sql = "UPDATE books SET available = available - $quantity WHERE id = $book_id";
+            $conn->query($update_sql);
+            
+            $deadline_formatted = date('d/m/Y', strtotime($pickup_deadline));
+            $success = "✅ Đặt mượn sách thành công!<br><br>" .
+                      "<strong>⏰ Vui lòng đến thư viện lấy sách trước ngày " . $deadline_formatted . "</strong><br>" .
+                      "<small class='text-muted'>(Còn 3 ngày. Sau thời hạn, phiếu mượn sẽ tự động bị hủy)</small>";
         } else {
-            $error = "Có lỗi xảy ra khi mượn sách!";
+            $error = "❌ Lỗi khi tạo phiếu mượn! Vui lòng thử lại.";
         }
+    } else {
+        $error = "❌ Không đủ sách để mượn! Hiện chỉ còn " . ($check['available'] ?? 0) . " cuốn.";
     }
 }
 
@@ -57,11 +54,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['borrow'])) {
 $sql = "SELECT b.*, c.name as category_name 
         FROM books b 
         LEFT JOIN categories c ON b.category_id = c.id 
-        WHERE b.id = ?";
-$stmt = $conn->prepare($sql);
-$stmt->bind_param("i", $id);
-$stmt->execute();
-$result = $stmt->get_result();
+        WHERE b.id = $book_id";
+$result = $conn->query($sql);
 
 if ($result->num_rows == 0) {
     header("Location: books.php");
@@ -70,217 +64,235 @@ if ($result->num_rows == 0) {
 
 $book = $result->fetch_assoc();
 
-// Lấy sách liên quan
-$related = $conn->query("SELECT * FROM books 
-                        WHERE category_id = {$book['category_id']} 
-                        AND id != $id 
-                        AND available > 0 
-                        LIMIT 4");
-
-$page_title = $book['title'];
-
-// Mảng ảnh sách
-$book_images = [
-    'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=600',
-    'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?w=600',
-    'https://images.unsplash.com/photo-1512820790803-83ca734da794?w=600',
-    'https://images.unsplash.com/photo-1589998059171-988d887df646?w=600',
-    'https://images.unsplash.com/photo-1524578271613-d550eacf6090?w=600',
-    'https://images.unsplash.com/photo-1495446815901-a7297e633e8d?w=600',
-    'https://images.unsplash.com/photo-1519682337058-a94d519337bc?w=600',
-    'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600'
-];
-$main_image = $book_images[$book['id'] % count($book_images)];
+// Lấy sách liên quan (cùng thể loại)
+$related_sql = "SELECT * FROM books 
+                WHERE category_id = {$book['category_id']} 
+                AND id != $book_id 
+                AND available > 0
+                LIMIT 4";
+$related_books = $conn->query($related_sql);
 
 include 'header.php';
 ?>
 
-<div class="container py-5">
-    <nav aria-label="breadcrumb">
-        <ol class="breadcrumb">
-            <li class="breadcrumb-item"><a href="index.php">Trang chủ</a></li>
-            <li class="breadcrumb-item"><a href="books.php">Sách</a></li>
-            <li class="breadcrumb-item active"><?php echo $book['title']; ?></li>
-        </ol>
-    </nav>
-    
+<div class="container mt-4">
     <?php if ($success): ?>
     <div class="alert alert-success alert-dismissible fade show">
-        <i class="bi bi-check-circle"></i> <?php echo $success; ?>
+        <i class="bi bi-check-circle-fill"></i> 
+        <?php echo $success; ?>
         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
     </div>
     <?php endif; ?>
-    
+
     <?php if ($error): ?>
     <div class="alert alert-danger alert-dismissible fade show">
-        <i class="bi bi-exclamation-triangle"></i> <?php echo $error; ?>
+        <i class="bi bi-exclamation-triangle-fill"></i> <?php echo $error; ?>
         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
     </div>
     <?php endif; ?>
-    
+
     <div class="row">
-        <div class="col-lg-4 mb-4">
-            <div class="card border-0 shadow-sm">
-                <div class="book-cover-large">
-                    <img src="<?php echo $main_image; ?>" alt="<?php echo $book['title']; ?>">
+        <!-- Ảnh bìa sách -->
+        <div class="col-md-4 mb-4">
+            <div class="card shadow-lg book-cover-card">
+                <?php
+                // Mảng ảnh sách ĐỒNG BỘ cho toàn hệ thống
+                $book_images = [
+                    1 => 'https://sf-static.upanhlaylink.com/img/image_2025112837f0206abecb6e80f468d4201275766f.jpg" alt="923a128a105332523dd17e2ebdf01f18 (1).jpg',
+                    2 => 'https://sf-static.upanhlaylink.com/img/image_20251128936125ac43def41b945af53061ebfa97.jpg" alt="Tôi_thấy_hoa_vàng_trên_cỏ_xanh.jpg',
+                    3 => 'https://sf-static.upanhlaylink.com/img/image_202511289fa8e78c4f05a3d900193c389dd534ca.jpg" alt="Screenshot 2025-11-28 164722.png',
+                    4 =>  'https://sf-static.upanhlaylink.com/img/image_202511282ad42e2c4272877ddb083939b04b9331.jpg" alt="lich-su-viet-nam-truyen-thong-va-hien-dai.jpg',
+                    5 =>  'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
+                    6 => 'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
+                    7 => 'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
+                    8 => 'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
+                    9 => 'https://sf-static.upanhlaylink.com/img/image_20251128d995f6e24c2499e77b7ae51c59d91cd7.jpg" alt="Screenshot 2025-11-28 214057.png',
+                    10 => 'https://images.unsplash.com/photo-1516259762381-22954d7d3ad2?w=600&h=900&fit=crop',
+                ];
+                
+                // Lấy ảnh theo ID sách (đồng bộ với related books và my-borrows)
+                $image_url = isset($book_images[$book['id']]) 
+                    ? $book_images[$book['id']] 
+                    : $book_images[($book['id'] % count($book_images)) + 1];
+                ?>
+                <img src="<?php echo $image_url; ?>" 
+                     class="card-img-top" 
+                     alt="<?php echo htmlspecialchars($book['title']); ?>"
+                     style="border-radius: 10px 10px 0 0; height: 500px; object-fit: cover;"
+                     onerror="this.src='https://via.placeholder.com/600x900/667eea/ffffff?text=<?php echo urlencode($book['title']); ?>'">
+                <div class="card-body text-center">
+                    <span class="badge bg-primary mb-2 px-3 py-2">
+                        <i class="bi bi-tag"></i> 
+                        <?php echo htmlspecialchars($book['category_name']); ?>
+                    </span>
                 </div>
             </div>
-            
-            <div class="card border-0 shadow-sm mt-3">
+        </div>
+
+        <!-- Thông tin sách -->
+        <div class="col-md-8">
+            <div class="card shadow">
                 <div class="card-body">
-                    <h6 class="fw-bold mb-3">Trạng thái</h6>
-                    <?php if ($book['available'] > 0): ?>
-                        <div class="alert alert-success mb-3">
-                            <i class="bi bi-check-circle"></i>
-                            <strong>Còn <?php echo $book['available']; ?> cuốn</strong><br>
-                            <small>Có thể mượn ngay</small>
-                        </div>
-                        
-                        <?php if (isset($_SESSION['reader_id'])): ?>
-                        <!-- Form mượn sách -->
-                        <form method="POST" action="">
-                            <input type="hidden" name="book_id" value="<?php echo $book['id']; ?>">
-                            <div class="mb-3">
-                                <label class="form-label fw-bold">Số lượng muốn mượn:</label>
-                                <select class="form-select" name="quantity" required>
-                                    <?php for ($i = 1; $i <= min(3, $book['available']); $i++): ?>
+                    <h2 class="card-title mb-3">
+                        <?php echo htmlspecialchars($book['title']); ?>
+                    </h2>
+                    
+                    <div class="book-info mb-4">
+                        <p class="mb-2">
+                            <i class="bi bi-person-fill text-primary"></i>
+                            <strong>Tác giả:</strong> 
+                            <?php echo htmlspecialchars($book['author']); ?>
+                        </p>
+                        <p class="mb-2">
+                            <i class="bi bi-building text-success"></i>
+                            <strong>Nhà xuất bản:</strong> 
+                            <?php echo htmlspecialchars($book['publisher']); ?>
+                        </p>
+                        <p class="mb-2">
+                            <i class="bi bi-calendar text-info"></i>
+                            <strong>Năm xuất bản:</strong> 
+                            <?php echo $book['publish_year']; ?>
+                        </p>
+                        <p class="mb-2">
+                            <i class="bi bi-upc text-secondary"></i>
+                            <strong>ISBN:</strong> 
+                            <?php echo htmlspecialchars($book['isbn']); ?>
+                        </p>
+                        <p class="mb-2">
+                            <i class="bi bi-book text-warning"></i>
+                            <strong>Số lượng:</strong> 
+                            <span class="badge bg-info"><?php echo $book['quantity']; ?> cuốn</span>
+                        </p>
+                        <p class="mb-2">
+                            <i class="bi bi-check-circle text-success"></i>
+                            <strong>Còn lại:</strong> 
+                            <span class="badge <?php echo $book['available'] > 0 ? 'bg-success' : 'bg-danger'; ?>">
+                                <?php echo $book['available']; ?> cuốn
+                            </span>
+                        </p>
+                    </div>
+
+                    <hr>
+
+                    <h5><i class="bi bi-file-text"></i> Mô tả:</h5>
+                    <p class="text-muted">
+                        <?php echo nl2br(htmlspecialchars($book['description'])); ?>
+                    </p>
+
+                    <hr>
+
+                    <!-- Form mượn sách -->
+                    <?php if (isset($_SESSION['reader_id'])): ?>
+                        <?php if ($book['available'] > 0): ?>
+                        <form method="POST" class="mt-4">
+                            <div class="row align-items-center">
+                                <div class="col-md-4 mb-3">
+                                    <label class="form-label"><strong>Số lượng mượn:</strong></label>
+                                    <select name="quantity" class="form-select" required>
+                                        <?php for($i = 1; $i <= min(3, $book['available']); $i++): ?>
                                         <option value="<?php echo $i; ?>"><?php echo $i; ?> cuốn</option>
-                                    <?php endfor; ?>
-                                </select>
-                                <small class="text-muted">Tối đa 3 cuốn/lần mượn</small>
+                                        <?php endfor; ?>
+                                    </select>
+                                    <small class="text-muted">Tối đa 3 cuốn/lần</small>
+                                </div>
+                                <div class="col-md-8 mb-3">
+                                    <button type="submit" class="btn btn-primary btn-lg w-100">
+                                        <i class="bi bi-book"></i> Mượn sách ngay
+                                    </button>
+                                </div>
                             </div>
-                            
-                            <div class="alert alert-info small mb-3">
-                                <i class="bi bi-info-circle"></i>
-                                Thời gian mượn: <strong>14 ngày</strong><br>
-                                Hạn trả: <strong><?php echo date('d/m/Y', strtotime('+14 days')); ?></strong>
+                            <div class="alert alert-info">
+                                <small>
+                                    <i class="bi bi-info-circle"></i>
+                                    <strong>Lưu ý:</strong> Sau khi đặt mượn, bạn có <strong>3 ngày</strong> để đến thư viện lấy sách. 
+                                    Sau thời hạn, phiếu mượn sẽ tự động bị hủy.
+                                </small>
                             </div>
-                            
-                            <button type="submit" name="borrow" class="btn btn-primary w-100">
-                                <i class="bi bi-bookmark-plus"></i> Mượn sách
-                            </button>
                         </form>
                         <?php else: ?>
-                        <a href="login.php?redirect=book-detail.php?id=<?php echo $book['id']; ?>" 
-                           class="btn btn-primary w-100">
-                            <i class="bi bi-box-arrow-in-right"></i> Đăng nhập để mượn
-                        </a>
+                        <div class="alert alert-warning">
+                            <i class="bi bi-exclamation-triangle"></i>
+                            <strong>Hết sách!</strong> Hiện tại sách này đã hết. Vui lòng quay lại sau.
+                        </div>
                         <?php endif; ?>
                     <?php else: ?>
-                        <div class="alert alert-danger mb-0">
-                            <i class="bi bi-x-circle"></i>
-                            <strong>Tạm hết sách</strong><br>
-                            <small>Vui lòng quay lại sau</small>
-                        </div>
+                    <div class="alert alert-warning">
+                        <i class="bi bi-lock"></i>
+                        Vui lòng <a href="../login.php" class="alert-link">đăng nhập</a> để mượn sách.
+                    </div>
                     <?php endif; ?>
                 </div>
             </div>
         </div>
-        
-        <div class="col-lg-8">
-            <h1 class="fw-bold mb-3"><?php echo $book['title']; ?></h1>
-            
-            <div class="mb-4">
-                <span class="badge category-badge fs-6 px-3 py-2">
-                    <i class="bi bi-tag"></i> <?php echo $book['category_name'] ?? 'Chưa phân loại'; ?>
-                </span>
-            </div>
-            
-            <div class="card border-0 shadow-sm mb-4">
-                <div class="card-body">
-                    <h5 class="fw-bold mb-4">Thông tin chi tiết</h5>
-                    
-                    <table class="table table-borderless">
-                        <tr>
-                            <td class="text-muted" width="150">
-                                <i class="bi bi-person"></i> Tác giả:
-                            </td>
-                            <td class="fw-bold"><?php echo $book['author']; ?></td>
-                        </tr>
-                        <tr>
-                            <td class="text-muted">
-                                <i class="bi bi-building"></i> Nhà xuất bản:
-                            </td>
-                            <td><?php echo $book['publisher'] ?? 'Đang cập nhật'; ?></td>
-                        </tr>
-                        <tr>
-                            <td class="text-muted">
-                                <i class="bi bi-calendar"></i> Năm xuất bản:
-                            </td>
-                            <td><?php echo $book['publish_year'] ?? 'Đang cập nhật'; ?></td>
-                        </tr>
-                        <tr>
-                            <td class="text-muted">
-                                <i class="bi bi-upc"></i> ISBN:
-                            </td>
-                            <td><code><?php echo $book['isbn'] ?? 'Không có'; ?></code></td>
-                        </tr>
-                        <tr>
-                            <td class="text-muted">
-                                <i class="bi bi-stack"></i> Tổng số:
-                            </td>
-                            <td><?php echo $book['quantity']; ?> cuốn</td>
-                        </tr>
-                        <tr>
-                            <td class="text-muted">
-                                <i class="bi bi-check-circle"></i> Còn lại:
-                            </td>
-                            <td>
-                                <span class="badge <?php echo $book['available'] > 0 ? 'bg-success' : 'bg-danger'; ?> fs-6">
-                                    <?php echo $book['available']; ?> cuốn
-                                </span>
-                            </td>
-                        </tr>
-                    </table>
-                </div>
-            </div>
-            
-            <?php if ($book['description']): ?>
-            <div class="card border-0 shadow-sm mb-4">
-                <div class="card-body">
-                    <h5 class="fw-bold mb-3">Mô tả</h5>
-                    <p class="text-muted" style="line-height: 1.8;">
-                        <?php echo nl2br($book['description']); ?>
-                    </p>
-                </div>
-            </div>
-            <?php endif; ?>
-            
-            <div class="alert alert-warning">
-                <i class="bi bi-exclamation-triangle"></i>
-                <strong>Lưu ý:</strong> 
-                Sau khi đặt mượn sách trực tuyến, vui lòng đến thư viện trong vòng 3 ngày để nhận sách. 
-                Quá thời gian sẽ tự động hủy đặt chỗ.
-            </div>
-        </div>
     </div>
-    
-    <!-- Related Books -->
-    <?php if ($related->num_rows > 0): ?>
+
+    <!-- Sách liên quan -->
+    <?php if ($related_books->num_rows > 0): ?>
     <div class="mt-5">
-        <h3 class="fw-bold mb-4">Sách liên quan</h3>
-        <div class="row g-4">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h3 class="mb-0"><i class="bi bi-bookshelf"></i> Sách liên quan</h3>
+            <span class="badge bg-primary"><?php echo $related_books->num_rows; ?> cuốn</span>
+        </div>
+        <div class="row">
             <?php 
-            $rel_index = 0;
-            while ($rel_book = $related->fetch_assoc()): 
-                $rel_image = $book_images[$rel_index % count($book_images)];
-                $rel_index++;
+            // Mảng ảnh cho tất cả sách (đồng bộ với book-detail và my-borrows)
+            $all_book_images = [
+                1 =>    'https://sf-static.upanhlaylink.com/img/image_2025112837f0206abecb6e80f468d4201275766f.jpg" alt="923a128a105332523dd17e2ebdf01f18 (1).jpg',
+                2 =>  'https://sf-static.upanhlaylink.com/img/image_20251128936125ac43def41b945af53061ebfa97.jpg" alt="Tôi_thấy_hoa_vàng_trên_cỏ_xanh.jpg',
+                3 =>   'https://sf-static.upanhlaylink.com/img/image_20251128d995f6e24c2499e77b7ae51c59d91cd7.jpg" alt="Screenshot 2025-11-28 214057.png',
+                4 =>   'https://sf-static.upanhlaylink.com/img/image_202511289fa8e78c4f05a3d900193c389dd534ca.jpg" alt="Screenshot 2025-11-28 164722.png',
+                5 =>   'https://sf-static.upanhlaylink.com/img/image_202511289fa8e78c4f05a3d900193c389dd534ca.jpg" alt="Screenshot 2025-11-28 164722.png',
+                6 =>   'https://sf-static.upanhlaylink.com/img/image_202511289fa8e78c4f05a3d900193c389dd534ca.jpg" alt="Screenshot 2025-11-28 164722.png',
+                7 => 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&h=600&fit=crop',
+                8 => 'https://images.unsplash.com/photo-1532012197267-da84d127e765?w=400&h=600&fit=crop',
+                9 => 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=400&h=600&fit=crop',
+                10 =>   'https://sf-static.upanhlaylink.com/img/image_202511289fa8e78c4f05a3d900193c389dd534ca.jpg" alt="Screenshot 2025-11-28 164722.png',
+            ];
+            
+            while ($related = $related_books->fetch_assoc()): 
+                // Lấy ảnh theo ID sách (đồng bộ)
+                $related_image = isset($all_book_images[$related['id']]) 
+                    ? $all_book_images[$related['id']] 
+                    : $all_book_images[($related['id'] % count($all_book_images)) + 1];
             ?>
-            <div class="col-md-3">
-                <div class="card book-card h-100">
-                    <div class="book-cover" style="height: 200px;">
-                        <img src="<?php echo $rel_image; ?>" alt="<?php echo $rel_book['title']; ?>">
+            <div class="col-md-3 col-sm-6 mb-4">
+                <div class="card h-100 shadow-sm related-book-card">
+                    <div class="position-relative">
+                        <img src="<?php echo $related_image; ?>" 
+                             class="card-img-top" 
+                             alt="<?php echo htmlspecialchars($related['title']); ?>"
+                             style="height: 300px; object-fit: cover; border-radius: 10px 10px 0 0;">
+                        
+                        <!-- Badge số lượng còn -->
+                        <div class="position-absolute bottom-0 end-0 m-2">
+                            <?php if ($related['available'] > 0): ?>
+                                <span class="badge bg-success shadow">
+                                    <i class="bi bi-check-circle"></i> Còn <?php echo $related['available']; ?>
+                                </span>
+                            <?php else: ?>
+                                <span class="badge bg-danger shadow">
+                                    <i class="bi bi-x-circle"></i> Hết sách
+                                </span>
+                            <?php endif; ?>
+                        </div>
                     </div>
-                    <div class="card-body">
-                        <h6 class="card-title"><?php echo $rel_book['title']; ?></h6>
-                        <p class="text-muted small mb-2">
-                            <i class="bi bi-person"></i> <?php echo $rel_book['author']; ?>
+                    
+                    <div class="card-body d-flex flex-column">
+                        <h6 class="card-title" style="min-height: 2.5rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;" 
+                            title="<?php echo htmlspecialchars($related['title']); ?>">
+                            <?php echo htmlspecialchars($related['title']); ?>
+                        </h6>
+                        <p class="card-text text-muted mb-2">
+                            <small>
+                                <i class="bi bi-person"></i> 
+                                <?php echo htmlspecialchars($related['author']); ?>
+                            </small>
                         </p>
-                        <div class="d-flex justify-content-between align-items-center">
-                            <span class="badge bg-success">Còn: <?php echo $rel_book['available']; ?></span>
-                            <a href="book-detail.php?id=<?php echo $rel_book['id']; ?>" 
-                               class="btn btn-sm btn-outline-primary">
-                                Xem
+                        
+                        <div class="mt-auto">
+                            <a href="book-detail.php?id=<?php echo $related['id']; ?>" 
+                               class="btn btn-sm btn-outline-primary w-100">
+                                <i class="bi bi-eye"></i> Xem chi tiết
                             </a>
                         </div>
                     </div>
@@ -293,48 +305,84 @@ include 'header.php';
 </div>
 
 <style>
-.book-card {
-    transition: transform 0.3s, box-shadow 0.3s;
+.card {
     border: none;
     border-radius: 15px;
     overflow: hidden;
 }
-
-.book-card:hover {
-    transform: translateY(-5px);
-    box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+.book-info p {
+    font-size: 1.05rem;
+    line-height: 1.8;
+}
+.book-info i {
+    font-size: 1.2rem;
+    margin-right: 8px;
 }
 
-.book-cover {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    background: #f8f9fa;
+/* Card ảnh bìa chính */
+.book-cover-card {
+    transition: transform 0.3s ease;
+}
+.book-cover-card:hover {
+    transform: scale(1.02);
+}
+.book-cover-card .card-img-top {
+    transition: transform 0.5s ease;
+}
+.book-cover-card:hover .card-img-top {
+    transform: scale(1.05);
 }
 
-.book-cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-.book-cover-large {
-    height: 500px;
-    overflow: hidden;
-    background: #f8f9fa;
-}
-
-.book-cover-large img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-.category-badge {
-    background: linear-gradient(135deg, #2563eb, #7c3aed);
-    color: white;
+/* Sách liên quan */
+.related-book-card {
+    transition: all 0.3s ease;
     border: none;
+    border-radius: 15px;
+    overflow: hidden;
+}
+.related-book-card:hover {
+    transform: translateY(-10px);
+    box-shadow: 0 15px 30px rgba(0,0,0,0.2) !important;
+}
+.related-book-card .card-img-top {
+    transition: transform 0.3s ease;
+}
+.related-book-card:hover .card-img-top {
+    transform: scale(1.1);
+}
+.related-book-card .badge {
+    font-size: 0.75rem;
+    padding: 0.4em 0.6em;
+}
+
+/* Badge position */
+.position-absolute {
+    z-index: 10;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .book-cover-card .card-img-top {
+        height: 350px !important;
+    }
+    .related-book-card .card-img-top {
+        height: 200px !important;
+    }
+}
+</style>
+</div>
+
+<style>
+.card {
+    border: none;
+    border-radius: 15px;
+}
+.book-info p {
+    font-size: 1.05rem;
+}
+.book-info i {
+    font-size: 1.2rem;
+    margin-right: 8px;
 }
 </style>
 

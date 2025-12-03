@@ -1,210 +1,280 @@
 <?php
+session_start();
 require_once '../config/database.php';
 
-$page_title = 'Tìm kiếm sách';
-
 // Lấy từ khóa tìm kiếm
-$search = isset($_GET['q']) ? clean_input($_GET['q']) : '';
+$keyword = isset($_GET['q']) ? trim($_GET['q']) : '';
+$category_id = isset($_GET['category']) ? (int)$_GET['category'] : 0;
 
-if (empty($search)) {
-    header("Location: books.php");
-    exit();
+// Query tìm kiếm
+if (!empty($keyword)) {
+    $keyword_escaped = $conn->real_escape_string($keyword);
+    
+    $sql = "SELECT b.*, c.name as category_name 
+            FROM books b 
+            LEFT JOIN categories c ON b.category_id = c.id 
+            WHERE (b.title LIKE '%$keyword_escaped%' 
+                   OR b.author LIKE '%$keyword_escaped%'
+                   OR b.isbn LIKE '%$keyword_escaped%'
+                   OR b.publisher LIKE '%$keyword_escaped%')";
+    
+    if ($category_id > 0) {
+        $sql .= " AND b.category_id = $category_id";
+    }
+    
+    $sql .= " ORDER BY b.title ASC";
+    $results = $conn->query($sql);
+} else {
+    $results = null;
 }
 
-// Phân trang
-$page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
-$limit = 12;
-$offset = ($page - 1) * $limit;
-
-// Tìm kiếm
-$search_query = "%$search%";
-$count_sql = "SELECT COUNT(*) as total FROM books 
-              WHERE title LIKE ? OR author LIKE ? OR isbn LIKE ?";
-$stmt = $conn->prepare($count_sql);
-$stmt->bind_param("sss", $search_query, $search_query, $search_query);
-$stmt->execute();
-$total_books = $stmt->get_result()->fetch_assoc()['total'];
-$total_pages = ceil($total_books / $limit);
-
-// Lấy kết quả
-$sql = "SELECT b.*, c.name as category_name 
-        FROM books b 
-        LEFT JOIN categories c ON b.category_id = c.id 
-        WHERE b.title LIKE ? OR b.author LIKE ? OR b.isbn LIKE ?
-        ORDER BY b.created_at DESC 
-        LIMIT ? OFFSET ?";
-$stmt = $conn->prepare($sql);
-$stmt->bind_param("sssii", $search_query, $search_query, $search_query, $limit, $offset);
-$stmt->execute();
-$books = $stmt->get_result();
+// Lấy danh sách thể loại cho filter
+$categories = $conn->query("SELECT * FROM categories ORDER BY name");
 
 include 'header.php';
 ?>
 
-<div class="container py-5">
-    <h2 class="fw-bold mb-4">
-        <i class="bi bi-search"></i> Kết quả tìm kiếm
-    </h2>
-    
-    <!-- Search Box -->
-    <div class="card mb-4">
+<div class="container mt-4">
+    <!-- Header -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <h2><i class="bi bi-search"></i> Tìm kiếm sách</h2>
+            <?php if (!empty($keyword)): ?>
+            <p class="text-muted">
+                Kết quả tìm kiếm cho: <strong>"<?php echo htmlspecialchars($keyword); ?>"</strong>
+            </p>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <!-- Form tìm kiếm -->
+    <div class="card shadow mb-4">
         <div class="card-body">
-            <form method="GET" action="search.php" class="row g-3">
-                <div class="col-md-10">
-                    <input type="text" class="form-control form-control-lg" name="q" 
-                           placeholder="Tìm theo tên sách, tác giả hoặc ISBN..." 
-                           value="<?php echo htmlspecialchars($search); ?>" required>
-                </div>
-                <div class="col-md-2">
-                    <button type="submit" class="btn btn-primary btn-lg w-100">
-                        <i class="bi bi-search"></i> Tìm
-                    </button>
+            <form method="GET" action="search.php">
+                <div class="row g-3">
+                    <div class="col-md-8 d-flex align-items-center">
+                        <div class="input-group input-group-lg">
+                            <span class="input-group-text bg-primary text-white">
+                                <i class="bi bi-search"></i>
+                            </span>
+                            <input type="text" 
+                                   name="q" 
+                                   class="form-control" 
+                                   placeholder="Tìm theo tên sách, tác giả, ISBN, nhà xuất bản..."
+                                   value="<?php echo htmlspecialchars($keyword); ?>"
+                                   autofocus>
+                        </div>
+                    </div>
+                    <div class="col-md-4 text-end">
+                        <button type="submit" class="btn btn-primary btn-lg me-2">
+                            <i class="bi bi-search"></i> Tìm kiếm
+                        </button>
+                        <a href="search.php" class="btn btn-outline-secondary btn-lg">
+                            <i class="bi bi-arrow-clockwise"></i> Làm mới
+                        </a>
+                    </div>
                 </div>
             </form>
         </div>
     </div>
-    
-    <!-- Results Info -->
-    <div class="alert alert-info">
-        <i class="bi bi-info-circle"></i>
-        Tìm thấy <strong><?php echo $total_books; ?></strong> kết quả cho 
-        "<strong><?php echo htmlspecialchars($search); ?></strong>"
-    </div>
-    
-    <!-- Books Grid -->
-    <?php if ($books->num_rows > 0): ?>
-    <div class="row g-4">
-        <?php 
-        $book_images = [
-            'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=400',
-            'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?w=400',
-            'https://images.unsplash.com/photo-1512820790803-83ca734da794?w=400',
-            'https://images.unsplash.com/photo-1589998059171-988d887df646?w=400',
-            'https://images.unsplash.com/photo-1524578271613-d550eacf6090?w=400',
-            'https://images.unsplash.com/photo-1495446815901-a7297e633e8d?w=400',
-            'https://images.unsplash.com/photo-1519682337058-a94d519337bc?w=400',
-            'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=400'
-        ];
-        
-        $index = 0;
-        while ($book = $books->fetch_assoc()): 
-            $image_url = $book_images[$index % count($book_images)];
-            $index++;
-        ?>
-        <div class="col-md-6 col-lg-3">
-            <div class="card book-card h-100">
-                <div class="book-cover">
-                    <img src="<?php echo $image_url; ?>" alt="<?php echo $book['title']; ?>">
+
+    <!-- Kết quả tìm kiếm -->
+    <?php if ($results !== null): ?>
+        <?php if ($results->num_rows > 0): ?>
+            <div class="alert alert-success">
+                <i class="bi bi-check-circle"></i> 
+                Tìm thấy <strong><?php echo $results->num_rows; ?></strong> kết quả
+            </div>
+
+            <div class="row">
+                <?php 
+                // Mảng ảnh sách ĐỒNG BỘ (giống book-detail.php và my-borrows.php)
+                $book_images = [
+                    1 => 'https://sf-static.upanhlaylink.com/img/image_2025112837f0206abecb6e80f468d4201275766f.jpg" alt="923a128a105332523dd17e2ebdf01f18 (1).jpg',
+                    2 => 'https://sf-static.upanhlaylink.com/img/image_20251128936125ac43def41b945af53061ebfa97.jpg" alt="Tôi_thấy_hoa_vàng_trên_cỏ_xanh.jpg',
+                    3 => 'https://sf-static.upanhlaylink.com/img/image_202511289fa8e78c4f05a3d900193c389dd534ca.jpg" alt="Screenshot 2025-11-28 164722.png',
+                    4 =>  'https://sf-static.upanhlaylink.com/img/image_202511282ad42e2c4272877ddb083939b04b9331.jpg" alt="lich-su-viet-nam-truyen-thong-va-hien-dai.jpg',
+                    5 =>  'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
+                    6 => 'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
+                    7 => 'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
+                    8 => 'https://sf-static.upanhlaylink.com/img/image_20251128c520de77ca936ca9f137573ca53f934e.jpg" alt="9786044872643_1_1-510x510.jpg',
+                    9 => 'https://sf-static.upanhlaylink.com/img/image_20251128d995f6e24c2499e77b7ae51c59d91cd7.jpg" alt="Screenshot 2025-11-28 214057.png',
+                    10 => 'https://images.unsplash.com/photo-1516259762381-22954d7d3ad2?w=400&h=600&fit=crop',
+                ];
+                
+                while ($book = $results->fetch_assoc()): 
+                    // Lấy ảnh theo ID sách (ĐỒNG BỘ 100%)
+                    $book_id = $book['id'];
+                    $image_url = isset($book_images[$book_id]) 
+                        ? $book_images[$book_id] 
+                        : $book_images[($book_id % count($book_images)) + 1];
+                ?>
+                <div class="col-md-3 col-sm-6 mb-4">
+                    <div class="card h-100 shadow-sm search-result-card">
+                        <!-- Ảnh bìa sách -->
+                        <div class="position-relative">
+                            <img src="<?php echo $image_url; ?>" 
+                                 class="card-img-top" 
+                                 alt="<?php echo htmlspecialchars($book['title']); ?>"
+                                 style="height: 300px; object-fit: cover;">
+                            
+                            <!-- Badge số lượng -->
+                            <div class="position-absolute bottom-0 end-0 m-2">
+                                <?php if ($book['available'] > 0): ?>
+                                    <span class="badge bg-success shadow">
+                                        <i class="bi bi-check-circle"></i> Còn <?php echo $book['available']; ?>
+                                    </span>
+                                <?php else: ?>
+                                    <span class="badge bg-danger shadow">
+                                        <i class="bi bi-x-circle"></i> Hết sách
+                                    </span>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                        
+                        <div class="card-body d-flex flex-column">
+                            <!-- Thể loại -->
+                            <div class="mb-2">
+                                <span class="badge bg-primary">
+                                    <?php echo htmlspecialchars($book['category_name']); ?>
+                                </span>
+                            </div>
+                            
+                            <!-- Tên sách -->
+                            <h6 class="card-title" 
+                                style="min-height: 2.5rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;"
+                                title="<?php echo htmlspecialchars($book['title']); ?>">
+                                <?php 
+                                // Highlight từ khóa trong tên sách
+                                $title = htmlspecialchars($book['title']);
+                                if (!empty($keyword)) {
+                                    $title = preg_replace('/(' . preg_quote($keyword, '/') . ')/i', '<mark>$1</mark>', $title);
+                                }
+                                echo $title;
+                                ?>
+                            </h6>
+                            
+                            <!-- Tác giả -->
+                            <p class="card-text text-muted mb-2">
+                                <small>
+                                    <i class="bi bi-person"></i> 
+                                    <?php 
+                                    // Highlight từ khóa trong tác giả
+                                    $author = htmlspecialchars($book['author']);
+                                    if (!empty($keyword)) {
+                                        $author = preg_replace('/(' . preg_quote($keyword, '/') . ')/i', '<mark>$1</mark>', $author);
+                                    }
+                                    echo $author;
+                                    ?>
+                                </small>
+                            </p>
+                            
+                            <!-- Thông tin thêm -->
+                            <p class="card-text">
+                                <small class="text-muted">
+                                    <i class="bi bi-building"></i> <?php echo htmlspecialchars($book['publisher']); ?>
+                                </small>
+                            </p>
+                            
+                            <!-- Nút xem chi tiết -->
+                            <div class="mt-auto">
+                                <a href="book-detail.php?id=<?php echo $book['id']; ?>" 
+                                   class="btn btn-sm btn-primary w-100">
+                                    <i class="bi bi-eye"></i> Xem chi tiết
+                                </a>
+                            </div>
+                        </div>
+                    </div>
                 </div>
-                <div class="card-body">
-                    <span class="badge category-badge mb-2">
-                        <?php echo $book['category_name'] ?? 'Khác'; ?>
-                    </span>
-                    <h5 class="card-title"><?php echo $book['title']; ?></h5>
-                    <p class="text-muted small mb-2">
-                        <i class="bi bi-person"></i> <?php echo $book['author']; ?>
-                    </p>
-                    <p class="text-muted small mb-3">
-                        <i class="bi bi-calendar"></i> <?php echo $book['publish_year']; ?>
-                    </p>
-                    <div class="d-flex justify-content-between align-items-center">
-                        <span class="badge <?php echo $book['available'] > 0 ? 'bg-success' : 'bg-danger'; ?>">
-                            <?php echo $book['available'] > 0 ? "Còn: {$book['available']}" : 'Hết sách'; ?>
-                        </span>
-                        <a href="book-detail.php?id=<?php echo $book['id']; ?>" 
-                           class="btn btn-sm btn-outline-primary">
-                            Chi tiết <i class="bi bi-arrow-right"></i>
-                        </a>
+                <?php endwhile; ?>
+            </div>
+            
+        <?php else: ?>
+            <!-- Không tìm thấy -->
+            <div class="alert alert-warning">
+                <h5><i class="bi bi-exclamation-triangle"></i> Không tìm thấy kết quả</h5>
+                <p class="mb-0">
+                    Không tìm thấy sách nào phù hợp với từ khóa 
+                    <strong>"<?php echo htmlspecialchars($keyword); ?>"</strong>
+                </p>
+                <hr>
+                <p class="mb-0">
+                    <strong>Gợi ý:</strong>
+                </p>
+                <ul>
+                    <li>Kiểm tra chính tả từ khóa</li>
+                    <li>Thử tìm với từ khóa khác</li>
+                    <li>Thử tìm theo tác giả hoặc nhà xuất bản</li>
+                    <li>Xem <a href="books.php">tất cả sách</a> trong thư viện</li>
+                </ul>
+            </div>
+        <?php endif; ?>
+        
+    <?php else: ?>
+        <!-- Chưa tìm kiếm -->
+        <div class="text-center py-5">
+            <i class="bi bi-search" style="font-size: 5rem; color: #ccc;"></i>
+            <h4 class="mt-3 text-muted">Nhập từ khóa để tìm kiếm</h4>
+            <p class="text-muted">Tìm kiếm theo tên sách, tác giả, ISBN hoặc nhà xuất bản</p>
+        </div>
+        
+        <!-- Gợi ý tìm kiếm -->
+        <div class="card">
+            <div class="card-header bg-info text-white">
+                <h5 class="mb-0"><i class="bi bi-lightbulb"></i> Gợi ý tìm kiếm</h5>
+            </div>
+            <div class="card-body">
+                <div class="row">
+                    <div class="col-md-6">
+                        <h6><i class="bi bi-book"></i> Ví dụ tìm theo tên sách:</h6>
+                        <ul>
+                            <li><a href="search.php?q=Lập trình">Lập trình</a></li>
+                            <li><a href="search.php?q=Lịch Sử">Lịch sử</a></li>
+                            <li><a href="search.php?q=Kinh Tế">Kinh tế</a></li>
+                        </ul>
+                    </div>
+                    <div class="col-md-6">
+                        <h6><i class="bi bi-person"></i> Ví dụ tìm theo tác giả:</h6>
+                        <ul>
+                            <li><a href="search.php?q=Nguyễn">Nguyễn</a></li>
+                            <li><a href="search.php?q=Trần">Trần</a></li>
+                            <li><a href="search.php?q=Lê">Lê</a></li>
+                        </ul>
                     </div>
                 </div>
             </div>
         </div>
-        <?php endwhile; ?>
-    </div>
-    
-    <!-- Pagination -->
-    <?php if ($total_pages > 1): ?>
-    <nav class="mt-5">
-        <ul class="pagination justify-content-center">
-            <?php if ($page > 1): ?>
-            <li class="page-item">
-                <a class="page-link" href="?q=<?php echo urlencode($search); ?>&page=<?php echo $page-1; ?>">
-                    <i class="bi bi-chevron-left"></i>
-                </a>
-            </li>
-            <?php endif; ?>
-            
-            <?php for ($i = 1; $i <= $total_pages; $i++): ?>
-                <?php if ($i == 1 || $i == $total_pages || ($i >= $page - 2 && $i <= $page + 2)): ?>
-                <li class="page-item <?php echo $i == $page ? 'active' : ''; ?>">
-                    <a class="page-link" href="?q=<?php echo urlencode($search); ?>&page=<?php echo $i; ?>">
-                        <?php echo $i; ?>
-                    </a>
-                </li>
-                <?php elseif ($i == $page - 3 || $i == $page + 3): ?>
-                <li class="page-item disabled"><span class="page-link">...</span></li>
-                <?php endif; ?>
-            <?php endfor; ?>
-            
-            <?php if ($page < $total_pages): ?>
-            <li class="page-item">
-                <a class="page-link" href="?q=<?php echo urlencode($search); ?>&page=<?php echo $page+1; ?>">
-                    <i class="bi bi-chevron-right"></i>
-                </a>
-            </li>
-            <?php endif; ?>
-        </ul>
-    </nav>
-    <?php endif; ?>
-    
-    <?php else: ?>
-    <div class="text-center py-5">
-        <i class="bi bi-inbox" style="font-size: 80px; color: #ccc;"></i>
-        <h4 class="mt-3 text-muted">Không tìm thấy kết quả</h4>
-        <p class="text-muted">Thử tìm kiếm với từ khóa khác hoặc xem tất cả sách</p>
-        <a href="books.php" class="btn btn-primary mt-3">Xem tất cả sách</a>
-    </div>
     <?php endif; ?>
 </div>
 
 <style>
-.book-card {
-    transition: transform 0.3s, box-shadow 0.3s;
+.search-result-card {
+    transition: all 0.3s ease;
     border: none;
     border-radius: 15px;
     overflow: hidden;
 }
-
-.book-card:hover {
-    transform: translateY(-5px);
-    box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+.search-result-card:hover {
+    transform: translateY(-10px);
+    box-shadow: 0 15px 30px rgba(0,0,0,0.2) !important;
 }
-
-.book-cover {
-    height: 250px;
-    overflow: hidden;
-    background: #f8f9fa;
+.search-result-card .card-img-top {
+    transition: transform 0.3s ease;
 }
-
-.book-cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+.search-result-card:hover .card-img-top {
+    transform: scale(1.1);
 }
-
-.category-badge {
-    background: linear-gradient(135deg, #2563eb, #7c3aed);
-    color: white;
+.search-result-card mark {
+    background-color: #fff59d;
+    padding: 2px 4px;
+    border-radius: 3px;
+    font-weight: bold;
 }
-
-.pagination .page-link {
-    border-radius: 8px;
-    margin: 0 3px;
+.position-absolute {
+    z-index: 10;
 }
-
-.pagination .page-item.active .page-link {
-    background: linear-gradient(135deg, #2563eb, #7c3aed);
-    border-color: transparent;
+.input-group-text {
+    font-size: 1.2rem;
 }
 </style>
 
